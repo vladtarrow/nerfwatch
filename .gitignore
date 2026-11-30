@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+# generated locally by `nerfwatch report` and `nerfwatch demo`
+site/
+nerfwatch-demo/
