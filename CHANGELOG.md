@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1 (2026-11-30)
+
+- Release workflow: pushing a `v*` tag runs the tests, builds the sdist and wheel, and publishes a GitHub Release with this changelog section as notes and both files attached.
+- The scheduled workflow's fallback install now pins v0.1.1.
+- Suite v1 is unchanged (same hash), so results from v0.1.0 stay comparable.
+
 ## v0.1.0 (2026-11-30)
 
 First release.

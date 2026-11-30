@@ -51,7 +51,7 @@ jobs:
           if [ -f nerfwatch/__init__.py ] && [ -f pyproject.toml ]; then
             python -m pip install .
           else
-            python -m pip install "nerfwatch @ git+https://github.com/vladtarrow/nerfwatch@v0.1.0"
+            python -m pip install "nerfwatch @ git+https://github.com/vladtarrow/nerfwatch@v0.1.1"
           fi
       - name: Run the suite
         if: ${{ !inputs.demo }}

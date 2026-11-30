@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nerfwatch"
-version = "0.1.0"
+version = "0.1.1"
 description = "Did your model get worse? A fixed, auto-graded test suite you run on a schedule, with public history and drop alerts."
 readme = "README.md"
 license = { text = "MIT" }
