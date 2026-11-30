@@ -1,0 +1,126 @@
+# Runs the nerfwatch suite every day, commits the results to this repository and
+# publishes the dashboard to GitHub Pages.
+#
+# It does nothing until you configure it (Settings > Secrets and variables > Actions):
+#   1. Variable NERFWATCH_MODELS: the models to watch, separated by spaces,
+#      e.g. "openai:gpt-4.1-mini anthropic:claude-haiku-5-5 gemini:gemini-2.5-flash".
+#   2. Secrets for those providers: OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY,
+#      OPENROUTER_API_KEY, DEEPSEEK_API_KEY or NERFWATCH_API_KEY (+ variable NERFWATCH_BASE_URL).
+#   3. Optional variables: NERFWATCH_REPEATS (default 3), NERFWATCH_MAX_COST in USD per day (default 5, or
+#      "none"). A budget needs a price: for models missing from nerfwatch's price table, set
+#      NERFWATCH_PRICE_IN and NERFWATCH_PRICE_OUT (USD per 1M tokens) or NERFWATCH_MAX_COST=none.
+#   4. Settings > Pages > Build and deployment > Source: GitHub Actions.
+# This file also works on its own: copy it into an empty repository and it installs nerfwatch from GitHub.
+name: nerfwatch
+
+on:
+  schedule:
+    - cron: "23 6 * * *" # every day at 06:23 UTC
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: "Publish the synthetic demo dashboard instead of testing models (no keys needed)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: nerfwatch
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: ${{ vars.NERFWATCH_MODELS != '' || inputs.demo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      site: ${{ steps.site.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install nerfwatch
+        run: |
+          if [ -f nerfwatch/__init__.py ] && [ -f pyproject.toml ]; then
+            python -m pip install .
+          else
+            python -m pip install "nerfwatch @ git+https://github.com/vladtarrow/nerfwatch@v0.1.0"
+          fi
+      - name: Run the suite
+        if: ${{ !inputs.demo }}
+        env:
+          MODELS: ${{ vars.NERFWATCH_MODELS }}
+          REPEATS: ${{ vars.NERFWATCH_REPEATS || '3' }}
+          MAX_COST: ${{ vars.NERFWATCH_MAX_COST || '5' }}
+          PRICE_IN: ${{ vars.NERFWATCH_PRICE_IN }}
+          PRICE_OUT: ${{ vars.NERFWATCH_PRICE_OUT }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          NERFWATCH_API_KEY: ${{ secrets.NERFWATCH_API_KEY }}
+          NERFWATCH_BASE_URL: ${{ vars.NERFWATCH_BASE_URL }}
+        run: |
+          args=()
+          for model in $MODELS; do args+=(--model "$model"); done
+          if [ "$MAX_COST" != "none" ]; then args+=(--max-cost "$MAX_COST"); fi
+          if [ -n "$PRICE_IN" ]; then args+=(--price-in "$PRICE_IN"); fi
+          if [ -n "$PRICE_OUT" ]; then args+=(--price-out "$PRICE_OUT"); fi
+          mkdir -p results
+          nerfwatch run "${args[@]}" --repeats "$REPEATS" --yes \
+            || echo "::warning::at least one model stopped early or failed; see the log above"
+      - name: Commit results
+        if: ${{ !inputs.demo }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p results
+          git add -A results
+          if git diff --cached --quiet; then
+            echo "No new results to commit."
+            exit 0
+          fi
+          git commit -m "results: $(date -u +%Y-%m-%d)"
+          for attempt in 1 2 3; do
+            git pull --rebase && git push && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Build the dashboard
+        env:
+          DEMO: ${{ inputs.demo }}
+        run: |
+          if [ "$DEMO" = "true" ]; then
+            nerfwatch demo --no-open --out demo
+            mv demo/site site
+          else
+            nerfwatch report --out site
+          fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: site
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Fail the workflow on a confirmed drop (GitHub then notifies you)
+        if: ${{ !inputs.demo }}
+        run: nerfwatch report --no-html --fail-on-drop
+
+  deploy:
+    needs: run
+    if: ${{ !cancelled() && needs.run.outputs.site == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
