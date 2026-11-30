@@ -61,6 +61,41 @@ OPENAI_API_KEY=sk-... python3 -m nerfwatch run -m openai:gpt-4.1-mini && python3
 
 当 `NERFWATCH_MODELS` 为空时，工作流会被跳过。如果想在没有密钥的情况下试用 Pages 设置，可以手动运行并勾选 **demo**：它会发布合成演示仪表板。
 
+### 作为 GitHub Action 使用
+
+nerfwatch 也可以作为 Action 用在你自己的工作流里。它会安装 nerfwatch、运行测试套件、在 `site/` 中生成仪表盘，并设置输出 `status`（`ok` 或 `drop`）、`drops`、`results` 和 `site`。API 密钥通过 inputs 从你的 secrets 传入，绝不会写入结果。全部 inputs 见 [`action.yml`](action.yml)。
+
+```yaml
+name: model check
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vladtarrow/nerfwatch@v0.1.2
+        with:
+          models: openai:gpt-4.1-mini anthropic:claude-haiku-5-5
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          max-cost: "2"
+          fail-on-drop: "true"
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results
+          git commit -m "results: $(date -u +%F)" && git push || true
+```
+
+请在多次运行之间保留 `results/`（像上面那样提交它），这样每次运行都会与历史记录比较。设置 `fail-on-drop: "true"` 后，确认下降时任务会失败，GitHub 会通知你。
+
 ## 命令
 
 | 命令 | 作用 |

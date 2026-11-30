@@ -33,3 +33,64 @@ jobs:
           python -m pip install .
           nerfwatch --version
           nerfwatch estimate -m openai:gpt-4.1-mini -n 3
+
+  action:
+    name: action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the action against mock models
+        id: mock
+        uses: ./
+        with:
+          models: mock:good mock:perfect
+          only: math,tool_use
+          repeats: "1"
+          results: action-results
+          report-out: action-site
+          fail-on-drop: "true"
+
+      - name: Check the first run
+        shell: bash
+        env:
+          RESULTS: ${{ steps.mock.outputs.results }}
+          SITE: ${{ steps.mock.outputs.site }}
+          STATUS: ${{ steps.mock.outputs.status }}
+        run: |
+          set -x
+          test "$RESULTS" = action-results
+          test "$SITE" = action-site
+          test "$STATUS" = ok
+          ls action-results/mock-good/*.jsonl action-results/mock-perfect/*.jsonl
+          test -f action-site/index.html
+
+      - name: Make a history with a degraded model (synthetic demo data)
+        run: python -m nerfwatch demo --days 30 --no-open --out demo-history
+
+      - name: Run the action on top of that history
+        id: history
+        uses: ./
+        with:
+          models: mock:good
+          only: math
+          repeats: "1"
+          results: demo-history/results
+          report: "false"
+          setup-python: "false"
+
+      - name: Check that the drop is reported
+        shell: bash
+        env:
+          SITE: ${{ steps.history.outputs.site }}
+          STATUS: ${{ steps.history.outputs.status }}
+          DROPS: ${{ steps.history.outputs.drops }}
+        run: |
+          set -x
+          test -z "$SITE"
+          test "$STATUS" = drop
+          test -n "$DROPS"

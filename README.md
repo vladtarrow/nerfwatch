@@ -61,6 +61,41 @@ OPENAI_API_KEY=sk-... python3 -m nerfwatch run -m openai:gpt-4.1-mini && python3
 
 The workflow is skipped while `NERFWATCH_MODELS` is empty. To try the Pages setup without keys, run it by hand with **demo** ticked: it publishes the synthetic demo dashboard.
 
+### As a GitHub Action
+
+nerfwatch is also an Action for your own workflows. It installs nerfwatch, runs the suite, builds the dashboard in `site/` and sets the outputs `status` (`ok` or `drop`), `drops`, `results` and `site`. API keys go in through inputs from your secrets and are never written to results. All inputs are listed in [`action.yml`](action.yml).
+
+```yaml
+name: model check
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vladtarrow/nerfwatch@v0.1.2
+        with:
+          models: openai:gpt-4.1-mini anthropic:claude-haiku-5-5
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          max-cost: "2"
+          fail-on-drop: "true"
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results
+          git commit -m "results: $(date -u +%F)" && git push || true
+```
+
+Keep `results/` between runs (commit it, as above) so that each run is compared with the history. With `fail-on-drop: "true"` the job fails on a confirmed drop and GitHub notifies you.
+
 ## Commands
 
 | Command | What it does |

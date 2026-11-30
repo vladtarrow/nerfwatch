@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.2 (2026-11-30)
+
+- GitHub Action (`action.yml`, "nerfwatch model regression check"): runs the suite against the models you name, takes API keys as inputs, writes JSONL results, optionally builds the dashboard and sets the outputs `status`, `drops`, `results` and `site`. `fail-on-drop` fails the job on a confirmed drop.
+- CI runs the Action against mock models on Linux and Windows, including a history with a degraded model.
+- README: usage example for the Action, in all 7 languages.
+- Suite v1 is unchanged (same hash).
+
 ## v0.1.1 (2026-11-30)
 
 - Release workflow: pushing a `v*` tag runs the tests, builds the sdist and wheel, and publishes a GitHub Release with this changelog section as notes and both files attached.

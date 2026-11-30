@@ -1,0 +1,180 @@
+name: nerfwatch model regression check
+description: Run a fixed, auto-graded LLM test suite against your models, keep the history and flag significant drops.
+author: Vladyslav Tarasenko
+
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  models:
+    description: Models to test as provider:model, separated by spaces or new lines (e.g. "openai:gpt-4.1-mini anthropic:claude-haiku-5-5").
+    required: true
+  repeats:
+    description: Attempts per task.
+    default: "3"
+  only:
+    description: Comma-separated categories to run (coding, math, instructions, long_context, tool_use). Empty runs all.
+    default: ""
+  skip:
+    description: Comma-separated categories to leave out.
+    default: ""
+  max-cost:
+    description: Budget in USD per run; the run refuses to start above the estimate and stops above it. "none" turns it off.
+    default: "5"
+  price-in:
+    description: Input price in USD per 1M tokens, for models missing from the built-in price table.
+    default: ""
+  price-out:
+    description: Output price in USD per 1M tokens, for models missing from the built-in price table.
+    default: ""
+  extra-args:
+    description: Extra arguments for nerfwatch run, e.g. "--concurrency 8 --effort low".
+    default: ""
+  results:
+    description: Folder for the JSONL results. Keep it between runs (commit it or cache it) to build history.
+    default: results
+  report:
+    description: Build the static HTML dashboard after the run ("true" or "false").
+    default: "true"
+  report-out:
+    description: Output folder for the dashboard.
+    default: site
+  fail-on-drop:
+    description: Fail the step when any model has a confirmed drop ("true" or "false").
+    default: "false"
+  setup-python:
+    description: Install Python with actions/setup-python first ("true" or "false"). Set "false" to use the runner's Python 3.10+.
+    default: "true"
+  python-version:
+    description: Python version for actions/setup-python.
+    default: "3.12"
+  openai-api-key:
+    description: OpenAI API key. Pass it from a secret.
+    default: ""
+  anthropic-api-key:
+    description: Anthropic API key. Pass it from a secret.
+    default: ""
+  gemini-api-key:
+    description: Google Gemini API key. Pass it from a secret.
+    default: ""
+  openrouter-api-key:
+    description: OpenRouter API key. Pass it from a secret.
+    default: ""
+  deepseek-api-key:
+    description: DeepSeek API key. Pass it from a secret.
+    default: ""
+  api-key:
+    description: Key for any other OpenAI-compatible server (provider "compat"). Pass it from a secret.
+    default: ""
+  base-url:
+    description: Address of the OpenAI-compatible server for provider "compat".
+    default: ""
+
+outputs:
+  results:
+    description: Folder that holds the results.
+    value: ${{ steps.paths.outputs.results }}
+  site:
+    description: Folder that holds the dashboard, empty when report is "false".
+    value: ${{ steps.report.outputs.site }}
+  status:
+    description: '"drop" when any model has a confirmed drop, otherwise "ok".'
+    value: ${{ steps.check.outputs.status }}
+  drops:
+    description: Comma-separated names of the series with a confirmed drop, empty when there is none.
+    value: ${{ steps.check.outputs.drops }}
+
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.setup-python == 'true' }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install nerfwatch
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: python -m pip install --disable-pip-version-check "$ACTION_PATH"
+
+    - id: paths
+      shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+      run: |
+        mkdir -p "$RESULTS"
+        echo "results=$RESULTS" >> "$GITHUB_OUTPUT"
+
+    - name: Run the suite
+      shell: bash
+      env:
+        MODELS: ${{ inputs.models }}
+        REPEATS: ${{ inputs.repeats }}
+        ONLY: ${{ inputs.only }}
+        SKIP: ${{ inputs.skip }}
+        MAX_COST: ${{ inputs.max-cost }}
+        PRICE_IN: ${{ inputs.price-in }}
+        PRICE_OUT: ${{ inputs.price-out }}
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+        RESULTS: ${{ inputs.results }}
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        OPENROUTER_API_KEY: ${{ inputs.openrouter-api-key }}
+        DEEPSEEK_API_KEY: ${{ inputs.deepseek-api-key }}
+        NERFWATCH_API_KEY: ${{ inputs.api-key }}
+        NERFWATCH_BASE_URL: ${{ inputs.base-url }}
+      run: |
+        args=()
+        for model in $MODELS; do args+=(--model "$model"); done
+        if [ ${#args[@]} -eq 0 ]; then
+          echo "::error::input 'models' is empty"
+          exit 2
+        fi
+        if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+        if [ -n "$SKIP" ]; then args+=(--skip "$SKIP"); fi
+        if [ "$MAX_COST" != "none" ] && [ -n "$MAX_COST" ]; then args+=(--max-cost "$MAX_COST"); fi
+        if [ -n "$PRICE_IN" ]; then args+=(--price-in "$PRICE_IN"); fi
+        if [ -n "$PRICE_OUT" ]; then args+=(--price-out "$PRICE_OUT"); fi
+        read -r -a extra <<< "$EXTRA_ARGS"
+        code=0
+        nerfwatch run "${args[@]}" "${extra[@]}" --repeats "$REPEATS" --results "$RESULTS" --yes || code=$?
+        case "$code" in
+          0) ;;
+          1) echo "::warning::at least one model stopped early or failed; see the log above" ;;
+          *) exit "$code" ;;
+        esac
+
+    - id: report
+      name: Build the dashboard
+      shell: bash
+      env:
+        REPORT: ${{ inputs.report }}
+        RESULTS: ${{ inputs.results }}
+        OUT: ${{ inputs.report-out }}
+      run: |
+        if [ "$REPORT" = "true" ]; then
+          nerfwatch report --results "$RESULTS" --out "$OUT"
+          echo "site=$OUT" >> "$GITHUB_OUTPUT"
+        else
+          nerfwatch report --results "$RESULTS" --no-html
+        fi
+
+    - id: check
+      name: Check for confirmed drops
+      shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+        FAIL_ON_DROP: ${{ inputs.fail-on-drop }}
+      run: |
+        nerfwatch report --results "$RESULTS" --no-html --json > "$RUNNER_TEMP/nerfwatch-summary.json"
+        drops="$(python -c "import json,sys; r=json.load(open(sys.argv[1])); print(', '.join(s['series'] for s in r if s['status']=='drop'))" "$RUNNER_TEMP/nerfwatch-summary.json")"
+        if [ -n "$drops" ]; then status=drop; else status=ok; fi
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        echo "drops=$drops" >> "$GITHUB_OUTPUT"
+        if [ "$status" = "drop" ]; then
+          echo "::warning::confirmed drop: $drops"
+          if [ "$FAIL_ON_DROP" = "true" ]; then exit 1; fi
+        fi
